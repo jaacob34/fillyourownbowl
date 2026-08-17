@@ -1,0 +1,15 @@
+{
+  "name": "Fill Your Bowl",
+  "short_name": "Aligned",
+  "description": "Track your daily portions — protein, veggies, fruit, carbs and fats.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F5F7F3",
+  "theme_color": "#5F7566",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
