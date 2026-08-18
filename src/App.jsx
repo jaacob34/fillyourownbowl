@@ -48,10 +48,53 @@ const yesterdayStr = () => {
 
 const EMPTY_TALLIES = { protein: 0, veg: 0, fruit: 0, carb: 0, fat: 0 };
 
+// ---- Calorie estimate per portion (matches the guide) ----
+const CAL_PER = { protein: 125, veg: 30, fruit: 70, carb: 100, fat: 110 };
+
+// ---- Food lists (tap a category to see these) ----
+const FOODS = {
+  protein: {
+    lean: ["Chicken breast", "Turkey breast", "96%+ lean ground poultry", "Pork tenderloin",
+      "Venison · bison · elk", "Shrimp · scallops", "Crab · lobster", "Mussels · clams · oysters",
+      "Cod · tilapia · haddock", "Flounder · sole", "Mahi mahi · halibut", "Tuna (fresh or canned in water)",
+      "Egg whites", "0% Greek yogurt · skyr", "0–2% cottage cheese", "Protein powder (1 scoop)",
+      "Extra-firm tofu · seitan"],
+    rich: ["Salmon · arctic char", "Trout · mackerel", "Sardines · herring",
+      "Steak: sirloin · flank · strip", "85–90% lean ground beef", "Chicken thighs (skinless)",
+      "Pork chops", "Lamb (lean cuts)", "3 whole eggs", "Full-fat Greek yogurt (¾ cup)", "Tempeh"],
+  },
+  veg: {
+    vegetables: ["Broccoli", "Cabbage", "Lettuce · romaine", "Spinach · kale", "Arugula", "Mushroom",
+      "Cucumber", "Cauliflower", "Zucchini", "Eggplant", "Tomatoes", "Bell peppers", "Celery",
+      "Asparagus", "Green beans", "Brussels sprouts", "Bok choy", "Snap peas · okra",
+      "Carrots · onion", "Pumpkin · squash", "Kimchi · pickles"],
+    ultra: ["Shirataki noodles & rice", "Zucchini noodles", "Broth · bouillon", "Seaweed snacks",
+      "Sugar-free jell-o"],
+  },
+  fruit: {
+    low: ["Strawberries", "Watermelon", "Cantaloupe · honeydew", "Peach", "Grapefruit", "Papaya",
+      "Blackberries"],
+    daily: ["Apple", "Orange", "Raspberries", "Blueberries", "Pineapple", "Kiwi"],
+  },
+  carb: {
+    scoops: ["Rice, any kind — ½ cup cooked", "Potato · sweet potato — ½ fist",
+      "Pasta — ½ cup cooked", "Oats — ½ cup cooked", "Beans · lentils — ½ cup",
+      "Quinoa — ½ cup cooked", "Bread — 1 slice", "Corn tortillas — 2 small",
+      "Corn — 1 small ear", "Milk (skim–2%) — 1 cup"],
+  },
+  fat: {
+    picks: ["1 tbsp oil", "1 tbsp butter or ghee", "½ avocado", "2 whole eggs", "1 oz any cheese",
+      "20 almonds", "10 walnut halves", "30 pistachios", "12 cashews", "1 tbsp nut butter",
+      "1 tbsp tahini", "2 tbsp chia seeds", "1.5 tbsp flaxseed", "20 olives"],
+  },
+};
+
+
 export default function FillYourBowlTracker() {
   const [state, setState] = useState(null); // null = loading
   const [screen, setScreen] = useState("track"); // track | settings
   const [toast, setToast] = useState(null);
+  const [foodSheet, setFoodSheet] = useState(null); // key of category being viewed, or null
   const toastTimer = useRef(null);
 
   // ---- Load ----
@@ -65,7 +108,9 @@ export default function FillYourBowlTracker() {
       console.error("Could not read saved data", e);
     }
 
-    const s = loaded || {
+    // Merge against defaults so data saved by an older version never crashes
+    // the app when new fields are added. Existing streaks/settings are kept.
+    const DEFAULTS = {
       settings: null,
       date: todayStr(),
       tallies: { ...EMPTY_TALLIES },
@@ -73,10 +118,23 @@ export default function FillYourBowlTracker() {
       weekStart: mondayStr(),
       streak: 0,
       lastComplete: null,
+      history: {},   // { "YYYY-MM-DD": { tallies, cals, complete } }
+      weights: {},   // { "YYYY-MM-DD": number }
     };
+    const s = { ...DEFAULTS, ...(loaded || {}), tallies: { ...EMPTY_TALLIES, ...(loaded?.tallies || {}) } };
+    if (!s.history) s.history = {};
+    if (!s.weights) s.weights = {};
 
-    // day rollover
+    // day rollover — archive the finished day before clearing it
     if (s.date !== todayStr()) {
+      const hadAnything = Object.values(s.tallies).some((v) => v > 0);
+      if (hadAnything) {
+        s.history[s.date] = {
+          tallies: { ...s.tallies },
+          cals: Object.keys(CAL_PER).reduce((sum, k) => sum + (s.tallies[k] || 0) * CAL_PER[k], 0),
+          complete: s.lastComplete === s.date,
+        };
+      }
       if (s.lastComplete !== yesterdayStr() && s.lastComplete !== todayStr()) s.streak = 0;
       s.date = todayStr();
       s.tallies = { ...EMPTY_TALLIES };
@@ -102,10 +160,10 @@ export default function FillYourBowlTracker() {
     }
   }, [state]);
 
-  const showToast = (msg) => {
-    setToast(msg);
+  const showToast = (msg, undo) => {
+    setToast({ msg, undo });
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2200);
+    toastTimer.current = setTimeout(() => setToast(null), undo ? 4000 : 2200);
   };
 
   if (!state) {
@@ -145,11 +203,24 @@ export default function FillYourBowlTracker() {
     setState((s) => markCompleteIfNeeded({ ...s, tallies: { ...s.tallies, [key]: v } }));
   };
 
+  // Undo restores the exact tallies snapshot from before the action.
+  const undoTo = (snapshot) => {
+    setState((s) => ({ ...s, tallies: { ...snapshot } }));
+    setToast(null);
+  };
+
+  const tapFood = (key) => {
+    const before = { ...state.tallies };
+    setTally(key, state.tallies[key] + 1);
+    showToast(`+1 ${CAT_META[key].title.toLowerCase()}`, () => undoTo(before));
+  };
+
   const richPalm = () => {
     if (state.tallies.protein >= targets.protein && state.tallies.fat >= targets.fat) {
       showToast("Protein and fat are both full for today");
       return;
     }
+    const before = { ...state.tallies };
     setState((s) =>
       markCompleteIfNeeded({
         ...s,
@@ -160,7 +231,17 @@ export default function FillYourBowlTracker() {
         },
       })
     );
-    showToast("Rich palm: +1 protein, +1 fat");
+    showToast("Rich palm: +1 protein, +1 fat", () => undoTo(before));
+  };
+
+  const logWeight = (val) => {
+    const n = parseFloat(val);
+    setState((s) => {
+      const w = { ...s.weights };
+      if (!val || isNaN(n)) delete w[todayStr()];
+      else w[todayStr()] = n;
+      return { ...s, weights: w };
+    });
   };
 
   const useFreeMeal = () => {
@@ -233,6 +314,116 @@ export default function FillYourBowlTracker() {
   ];
   const allowedFree = FREE_MEALS[settings.phaseIdx];
 
+  // ================= HISTORY =================
+  if (screen === "history") {
+    const days = [];
+    for (let i = 0; i < 14; i++) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const isToday = i === 0;
+      const rec = isToday
+        ? {
+            tallies: state.tallies,
+            cals: rows.reduce((sum, r) => sum + state.tallies[r.key] * CAL_PER[r.key], 0),
+            complete: isComplete,
+          }
+        : state.history[ds];
+      days.push({ ds, isToday, rec, weight: state.weights[ds] });
+    }
+
+    // two-week trend: newest 7 weigh-ins vs the 7 before them
+    const wEntries = Object.entries(state.weights).sort(([a], [b]) => (a < b ? 1 : -1));
+    const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
+    const rAvg = avg(wEntries.slice(0, 7).map(([, v]) => v));
+    const oAvg = avg(wEntries.slice(7, 14).map(([, v]) => v));
+    const delta = rAvg != null && oAvg != null ? rAvg - oAvg : null;
+    const cutting = settings.phaseIdx === 0 || settings.phaseIdx === 1;
+    const bulking = settings.phaseIdx === 3;
+    let nudge = null;
+    if (delta != null) {
+      if (cutting && delta > -0.2) nudge = "Weight isn't moving down. Drop one free meal this week — if it's still flat in another two weeks, shift one phase column left.";
+      else if (bulking && delta < 0.2) nudge = "Weight isn't moving up. Add a carb scoop, or shift one phase column right.";
+      else nudge = "The trend is going the right way. Change nothing.";
+    }
+
+    return (
+      <Shell>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+          <div>
+            <Kicker>Aligned · Last 14 days</Kicker>
+            <Title>Your Trend</Title>
+            <Sub>The scale is the referee.</Sub>
+          </div>
+          <button onClick={() => setScreen("track")}
+            style={{ background: CARD, border: `1px solid ${HAIR}`, borderRadius: 8, padding: "6px 12px", color: ACC, fontSize: 12, fontWeight: 700, cursor: "pointer", marginTop: 6 }}>
+            Done
+          </button>
+        </div>
+        <Rule />
+
+        <div style={{ background: CARD, borderRadius: 12, padding: "14px 16px", marginBottom: 16 }}>
+          <div style={{ fontWeight: 700, fontSize: 13, letterSpacing: 0.8, color: INK, marginBottom: 8 }}>TODAY'S WEIGH-IN</div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <input
+              inputMode="decimal"
+              placeholder="lb"
+              value={state.weights[todayStr()] ?? ""}
+              onChange={(e) => logWeight(e.target.value)}
+              style={{ width: 92, padding: "9px 11px", borderRadius: 8, border: `1.5px solid ${HAIR}`, background: "#fff", color: INK, fontSize: 15, fontWeight: 700, outline: "none" }}
+            />
+            <span style={{ color: SOFT, fontSize: 11.5, fontStyle: "italic", fontFamily: "Georgia, serif" }}>
+              First thing in the morning, same conditions.
+            </span>
+          </div>
+        </div>
+
+        {nudge ? (
+          <div style={{ background: CARD, border: `1.5px solid ${ACC}`, borderRadius: 12, padding: "14px 16px", marginBottom: 18 }}>
+            <div style={{ color: ACC, fontWeight: 700, fontSize: 12, letterSpacing: 1, marginBottom: 6 }}>
+              TWO-WEEK TREND{delta != null ? ` · ${delta > 0 ? "+" : ""}${delta.toFixed(1)} lb` : ""}
+            </div>
+            <div style={{ fontSize: 13, color: INK, lineHeight: 1.45 }}>{nudge}</div>
+          </div>
+        ) : (
+          <p style={{ color: SOFT, fontSize: 12.5, fontStyle: "italic", fontFamily: "Georgia, serif", marginBottom: 18 }}>
+            Log weigh-ins for two weeks and a trend verdict appears here.
+          </p>
+        )}
+
+        {days.map(({ ds, isToday, rec, weight }) => {
+          const label = isToday
+            ? "Today"
+            : new Date(ds + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+          return (
+            <div key={ds} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderBottom: `1px solid ${HAIR}` }}>
+              <span style={{ width: 100, fontSize: 12.5, fontWeight: isToday ? 700 : 400, color: INK }}>{label}</span>
+              {rec ? (
+                <>
+                  <span style={{ display: "flex", gap: 3 }}>
+                    {rows.map((r) => (
+                      <span key={r.key} style={{ width: 9, height: 9, borderRadius: "50%", background: rec.tallies[r.key] >= targets[r.key] ? ACC : HAIR }} />
+                    ))}
+                  </span>
+                  <span style={{ marginLeft: "auto", fontSize: 12, color: SOFT }}>
+                    {weight != null && <span style={{ marginRight: 10 }}>{weight} lb</span>}
+                    <span style={{ color: rec.complete ? ACC : SOFT, fontWeight: rec.complete ? 700 : 400 }}>~{rec.cals} cal</span>
+                  </span>
+                </>
+              ) : (
+                <span style={{ color: SOFT, fontSize: 12 }}>
+                  no data{weight != null && <span style={{ marginLeft: 10 }}>{weight} lb</span>}
+                </span>
+              )}
+            </div>
+          );
+        })}
+        <Footer>Adjust every two weeks, not every day.</Footer>
+      </Shell>
+    );
+  }
+
+
   return (
     <Shell>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
@@ -243,13 +434,22 @@ export default function FillYourBowlTracker() {
             {CLASSES[settings.classIdx].label} · {PHASES[settings.phaseIdx]}
           </Sub>
         </div>
-        <button
-          onClick={() => setScreen("settings")}
-          aria-label="Change weight class or phase"
-          style={{ background: CARD, border: `1px solid ${HAIR}`, borderRadius: 8, padding: "6px 12px", color: ACC, fontSize: 12, fontWeight: 700, cursor: "pointer", marginTop: 6 }}
-        >
-          Edit
-        </button>
+        <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+          <button
+            onClick={() => setScreen("history")}
+            aria-label="See your trend and log weight"
+            style={{ background: CARD, border: `1px solid ${HAIR}`, borderRadius: 8, padding: "6px 12px", color: ACC, fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+          >
+            Trend
+          </button>
+          <button
+            onClick={() => setScreen("settings")}
+            aria-label="Change weight class or phase"
+            style={{ background: CARD, border: `1px solid ${HAIR}`, borderRadius: 8, padding: "6px 12px", color: ACC, fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+          >
+            Edit
+          </button>
+        </div>
       </div>
       <Rule />
 
@@ -259,17 +459,41 @@ export default function FillYourBowlTracker() {
         {isComplete ? <Pill solid>Day complete</Pill> : <Pill>{new Date().toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}</Pill>}
       </div>
 
+      {/* overall calorie total */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: CARD, border: `1px solid ${HAIR}`, borderRadius: 12, padding: "12px 16px", marginBottom: 18 }}>
+        <span style={{ fontWeight: 700, fontSize: 13, letterSpacing: 0.8, color: INK }}>TODAY'S ESTIMATE</span>
+        <span style={{ color: ACC, fontWeight: 700, fontSize: 18 }}>
+          ~{rows.reduce((sum, r) => sum + state.tallies[r.key] * CAL_PER[r.key], 0)} <span style={{ fontSize: 12, fontWeight: 400, color: SOFT }}>cal</span>
+        </span>
+      </div>
+
       {/* tally rows */}
       {rows.map(({ key, name, note }) => {
         const target = targets[key];
         const val = state.tallies[key];
         const overflow = key === "veg" && val > target ? val - target : 0;
+        const subtotal = val * CAL_PER[key];
         return (
           <div key={key} style={{ marginBottom: 20 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 8 }}>
-              <span style={{ fontWeight: 700, fontSize: 13, letterSpacing: 0.8, color: INK }}>{name.toUpperCase()}</span>
+              <button
+                onClick={() => setFoodSheet(key)}
+                aria-label={`See ${name} food list`}
+                style={{
+                  display: "flex", alignItems: "center", gap: 6, background: "transparent", border: "none",
+                  padding: 0, cursor: "pointer", color: INK,
+                }}
+              >
+                <span style={{ fontWeight: 700, fontSize: 13, letterSpacing: 0.8 }}>{name.toUpperCase()}</span>
+                <span style={{
+                  fontSize: 10, color: ACC, border: `1px solid ${ACC}`, borderRadius: 999,
+                  width: 15, height: 15, display: "inline-flex", alignItems: "center", justifyContent: "center",
+                  fontWeight: 700, lineHeight: 1,
+                }}>i</span>
+              </button>
               <span style={{ color: val >= target ? ACC : SOFT, fontSize: 12, fontWeight: 700 }}>
                 {val} / {target} <span style={{ fontWeight: 400, color: SOFT }}>{note}</span>
+                <span style={{ color: SOFT, fontWeight: 400 }}> · ~{subtotal} cal</span>
               </span>
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -341,15 +565,197 @@ export default function FillYourBowlTracker() {
         </p>
       </div>
 
+      <button
+        onClick={() => shareDay(state, targets, rows, CLASSES[settings.classIdx].label, PHASES[settings.phaseIdx])}
+        style={{
+          width: "100%", padding: "12px 0", marginTop: 14,
+          background: "transparent", border: `1.5px solid ${HAIR}`, borderRadius: 10,
+          color: SOFT, fontWeight: 700, fontSize: 13, cursor: "pointer",
+        }}
+      >
+        Save today as an image
+      </button>
+
       <Footer>Protein first. Fill with volume. Count the scoops and picks.</Footer>
 
       {toast && (
-        <div style={{ position: "fixed", bottom: 24, left: "50%", transform: "translateX(-50%)", background: INK, color: "#fff", borderRadius: 10, padding: "10px 18px", fontSize: 13, boxShadow: "0 4px 14px rgba(0,0,0,0.18)", maxWidth: "88%", textAlign: "center" }}>
-          {toast}
+        <div style={{ position: "fixed", bottom: 24, left: "50%", transform: "translateX(-50%)", background: INK, color: "#fff", borderRadius: 10, padding: "10px 16px", fontSize: 13, boxShadow: "0 4px 14px rgba(0,0,0,0.18)", maxWidth: "88%", display: "flex", alignItems: "center", gap: 14 }}>
+          <span>{toast.msg}</span>
+          {toast.undo && (
+            <button
+              onClick={toast.undo}
+              style={{ background: "transparent", border: "none", color: "#fff", textDecoration: "underline", fontWeight: 700, fontSize: 13, cursor: "pointer", padding: 0 }}
+            >
+              Undo
+            </button>
+          )}
         </div>
+      )}
+
+      {foodSheet && (
+        <FoodSheet
+          catKey={foodSheet}
+          onClose={() => setFoodSheet(null)}
+          onPick={(isRich) => {
+            if (foodSheet === "protein" && isRich) richPalm();
+            else tapFood(foodSheet);
+          }}
+        />
       )}
     </Shell>
   );
+}
+
+const CAT_META = {
+  protein: { title: "Protein", cal: "~125 cal · a palm" },
+  veg: { title: "Veggies", cal: "~30 cal · a cup — minimum, then unlimited" },
+  fruit: { title: "Fruit", cal: "~70 cal · a cup or piece" },
+  carb: { title: "Carbs", cal: "~100 cal · a scoop" },
+  fat: { title: "Fats", cal: "~110 cal · a pick" },
+};
+
+function FoodSheet({ catKey, onClose, onPick }) {
+  const meta = CAT_META[catKey];
+  const groups = FOODS[catKey];
+  return (
+    <div
+      onClick={onClose}
+      style={{ position: "fixed", inset: 0, background: "rgba(46,51,47,0.35)", display: "flex", alignItems: "flex-end", justifyContent: "center", zIndex: 50 }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{ background: BG, width: "100%", maxWidth: 460, borderRadius: "16px 16px 0 0", padding: "20px 20px 30px", maxHeight: "78vh", overflowY: "auto" }}
+      >
+        <div style={{ width: 38, height: 4, borderRadius: 2, background: HAIR, margin: "0 auto 16px" }} />
+        <h2 style={{ fontFamily: "Georgia, serif", fontSize: 22, margin: "0 0 3px", color: INK }}>{meta.title}</h2>
+        <p style={{ color: SOFT, fontSize: 12.5, fontStyle: "italic", fontFamily: "Georgia, serif", margin: "0 0 16px" }}>{meta.cal}</p>
+
+        {Object.entries(groups).map(([groupKey, items]) => {
+          const isRichGroup = catKey === "protein" && groupKey === "rich";
+          return (
+            <div key={groupKey} style={{ marginBottom: 18 }}>
+              <div style={{ color: ACC, fontWeight: 700, fontSize: 11.5, letterSpacing: 1, textTransform: "uppercase", marginBottom: 4 }}>
+                {groupKey === "lean" ? "Lean — 1 palm = 1 protein" :
+                 groupKey === "rich" ? "Rich — 1 palm = 1 protein + 1 fat" :
+                 groupKey === "vegetables" ? "Vegetables" :
+                 groupKey === "ultra" ? "Ultra low-cal" :
+                 groupKey === "low" ? "Fruits" :
+                 groupKey === "daily" ? "Daily, not infinite" :
+                 groupKey === "scoops" ? "Any of these = 1 scoop" :
+                 groupKey === "picks" ? "Any of these = 1 pick" : groupKey}
+              </div>
+              {items.map((it) => (
+                <button
+                  key={it}
+                  onClick={() => onPick(isRichGroup)}
+                  style={{
+                    display: "flex", justifyContent: "space-between", alignItems: "center",
+                    width: "100%", textAlign: "left", background: CARD, border: `1px solid ${HAIR}`,
+                    borderRadius: 8, padding: "10px 12px", marginBottom: 6, cursor: "pointer",
+                    color: INK, fontSize: 13,
+                  }}
+                >
+                  <span>{it}</span>
+                  <span style={{ color: ACC, fontWeight: 700, fontSize: 11 }}>
+                    {isRichGroup ? "+1 +1" : "+1"}
+                  </span>
+                </button>
+              ))}
+            </div>
+          );
+        })}
+
+        <button
+          onClick={onClose}
+          style={{ width: "100%", marginTop: 6, padding: "12px 0", borderRadius: 10, border: "none", background: ACC, color: "#fff", fontWeight: 700, fontSize: 14, cursor: "pointer" }}
+        >
+          Close
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ---- Share: draw the day onto a canvas and download it ----
+function shareDay(state, targets, rows, classLabel, phaseLabel) {
+  const W = 1080, H = 1350;
+  const cv = document.createElement("canvas");
+  cv.width = W; cv.height = H;
+  const g = cv.getContext("2d");
+
+  g.fillStyle = BG; g.fillRect(0, 0, W, H);
+  g.fillStyle = ACC; g.fillRect(0, 0, W, 26);
+
+  g.fillStyle = ACC;
+  g.font = "bold 30px Helvetica, Arial, sans-serif";
+  g.fillText("ALIGNED · FILL YOUR BOWL", 80, 140);
+
+  g.fillStyle = INK;
+  g.font = "bold 84px Georgia, serif";
+  g.fillText("Today", 80, 250);
+
+  g.fillStyle = SOFT;
+  g.font = "italic 32px Georgia, serif";
+  g.fillText(`${classLabel} · ${phaseLabel}`, 80, 300);
+
+  g.strokeStyle = ACC; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(80, 340); g.lineTo(W - 80, 340); g.stroke();
+
+  let y = 430;
+  rows.forEach((r) => {
+    const val = state.tallies[r.key];
+    const target = targets[r.key];
+    g.fillStyle = INK;
+    g.font = "bold 34px Helvetica, Arial, sans-serif";
+    g.fillText(r.name.toUpperCase(), 80, y);
+
+    g.fillStyle = val >= target ? ACC : SOFT;
+    g.font = "bold 34px Helvetica, Arial, sans-serif";
+    g.textAlign = "right";
+    g.fillText(`${val} / ${target}`, W - 80, y);
+    g.textAlign = "left";
+
+    // circles
+    let cx = 80;
+    for (let i = 0; i < target; i++) {
+      g.beginPath();
+      g.arc(cx + 18, y + 46, 17, 0, Math.PI * 2);
+      g.fillStyle = i < val ? ACC : BG;
+      g.fill();
+      g.strokeStyle = i < val ? ACC : HAIR;
+      g.lineWidth = 4;
+      g.stroke();
+      cx += 48;
+    }
+    y += 150;
+  });
+
+  const total = rows.reduce((sum, r) => sum + state.tallies[r.key] * CAL_PER[r.key], 0);
+  g.strokeStyle = HAIR; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(80, y - 40); g.lineTo(W - 80, y - 40); g.stroke();
+  g.fillStyle = INK;
+  g.font = "bold 38px Helvetica, Arial, sans-serif";
+  g.fillText("TODAY'S ESTIMATE", 80, y + 20);
+  g.fillStyle = ACC;
+  g.font = "bold 46px Helvetica, Arial, sans-serif";
+  g.textAlign = "right";
+  g.fillText(`~${total} cal`, W - 80, y + 20);
+  g.textAlign = "left";
+
+  g.fillStyle = SOFT;
+  g.font = "italic 28px Georgia, serif";
+  g.fillText(`${state.streak} day streak`, 80, y + 80);
+  g.font = "italic 26px Georgia, serif";
+  g.fillText("fillyourownbowl.vercel.app", 80, H - 80);
+
+  cv.toBlob((blob) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `fill-your-bowl-${state.date}.png`;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
 }
 
 // ---- Layout primitives (the guide's design language) ----
