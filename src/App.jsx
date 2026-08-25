@@ -61,12 +61,21 @@ const FOODS = {
       "2 tbsp chia seeds",
       "20 olives",
     ],
-    "Rich proteins — 1 palm also spends a pick": [
-      "Salmon · trout · mackerel",
-      "Steak · 85–90% ground beef",
-      "Chicken thighs · pork chops",
+  },
+  rich: {
+    "Tap what you ate": [
+      "Salmon · arctic char",
+      "Trout · mackerel",
+      "Sardines · herring",
+      "Steak — sirloin, flank, strip",
+      "85–90% lean ground beef",
+      "Chicken thighs (skinless)",
+      "Pork chops",
+      "Lamb (lean cuts)",
       "3 whole eggs",
-      "Full-fat yogurt · 4% cottage cheese",
+      "Full-fat Greek yogurt (¾ cup)",
+      "4% cottage cheese · ricotta",
+      "Tempeh",
     ],
   },
 };
@@ -105,6 +114,7 @@ export default function Tracker() {
   const [toast, setToast] = useState(null);
   const [sheet, setSheet] = useState(null); // "carb" | "fat" | "free"
   const [range, setRange] = useState("all"); // 30 | 90 | all
+  const [weightDraft, setWeightDraft] = useState(null); // raw text while typing
   const timer = useRef(null);
 
   useEffect(() => {
@@ -179,20 +189,27 @@ export default function Tracker() {
     return next;
   };
 
+  // Functional updaters throughout: reading state.tallies from the render
+  // closure drops taps when two land before a re-render.
   const setVal = (k, v) =>
-    setState((s) => markComplete({ ...s, tallies: { ...s.tallies, [k]: Math.max(0, Math.min(v, targets[k])) } }));
+    setState((s) => markComplete({ ...s, tallies: { ...s.tallies, [k]: Math.max(0, v) } }));
 
   const bump = (k) => {
     const before = { ...state.tallies };
-    setVal(k, state.tallies[k] + 1);
+    setState((s) => markComplete({ ...s, tallies: { ...s.tallies, [k]: s.tallies[k] + 1 } }));
+    setSheet(null);
     say(`+1 ${k === "carb" ? "scoop" : "pick"}`, () => { setState((s) => ({ ...s, tallies: before })); setToast(null); });
   };
 
   const richPalm = () => {
-    if (state.tallies.fat >= targets.fat) { say("Fat picks are spent for today"); return; }
     const before = { ...state.tallies };
-    setState((s) => markComplete({ ...s, tallies: { ...s.tallies, fat: Math.min(s.tallies.fat + 1, targets.fat), proteinMet: true } }));
-    say("Rich protein: +1 pick, protein met", () => { setState((s) => ({ ...s, tallies: before })); setToast(null); });
+    const fatWasFull = state.tallies.fat >= targets.fat;
+    setState((s) => markComplete({ ...s, tallies: { ...s.tallies, fat: s.tallies.fat + 1, proteinMet: true } }));
+    setSheet(null);
+    say(
+      fatWasFull ? "Protein met · that's over your fat picks" : "Rich protein: +1 pick, protein met",
+      () => { setState((s) => ({ ...s, tallies: before })); setToast(null); }
+    );
   };
 
   const toggleProtein = () =>
@@ -205,13 +222,16 @@ export default function Tracker() {
     say("Free meal used — no tracking, enjoy it");
   };
 
-  const logWeight = (val) => {
+  // The input holds raw text while typing — parsing every keystroke turns
+  // "178." into 178 and swallows the decimal point.
+  const commitWeight = (val) => {
     const n = parseFloat(val);
     setState((s) => {
       const w = { ...s.weights };
       if (!val || isNaN(n)) delete w[todayStr()]; else w[todayStr()] = n;
       return { ...s, weights: w };
     });
+    setWeightDraft(null);
   };
 
   /* ---------------- SETTINGS ---------------- */
@@ -271,13 +291,22 @@ export default function Tracker() {
     }
     const ws = Object.entries(state.weights).sort(([a], [b]) => (a < b ? 1 : -1));
     const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
-    const rA = avg(ws.slice(0, 7).map(([, v]) => v)), oA = avg(ws.slice(7, 14).map(([, v]) => v));
-    const delta = rA != null && oA != null ? rA - oA : null;
+    const recent = ws.slice(0, 7).map(([, v]) => v);
+    const older = ws.slice(7, 14).map(([, v]) => v);
+    const rA = avg(recent), oA = avg(older);
+    // Need a real sample on both sides — comparing 7 days against 1 is noise.
+    const enough = recent.length >= 4 && older.length >= 4;
+    const delta = enough ? rA - oA : null;
     const cutting = settings.phaseIdx < 2, bulking = settings.phaseIdx === 3;
     let nudge = null;
     if (delta != null) {
       if (cutting && delta > -0.2) nudge = "Weight isn't moving down. Drop a free meal this week — if it's still flat in two weeks, shift one phase left.";
       else if (bulking && delta < 0.2) nudge = "Weight isn't moving up. Add a scoop, or shift one phase right.";
+      else if (settings.phaseIdx === 2 && Math.abs(delta) > 1) {
+        nudge = delta > 0
+          ? "You're drifting up on maintenance. Drop a scoop, or shift one phase left."
+          : "You're drifting down on maintenance. Add a scoop, or shift one phase right.";
+      }
       else nudge = "The trend is going the right way. Change nothing.";
     }
     return (
@@ -291,8 +320,11 @@ export default function Tracker() {
         <div style={{ background: CARD, borderRadius: 12, padding: "14px 16px", marginBottom: 16 }}>
           <div style={{ fontWeight: 700, fontSize: 13, letterSpacing: 0.8, marginBottom: 8 }}>TODAY'S WEIGH-IN</div>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <input inputMode="decimal" placeholder="lb" value={state.weights[todayStr()] ?? ""}
-              onChange={(e) => logWeight(e.target.value)}
+            <input inputMode="decimal" placeholder="lb"
+              value={weightDraft ?? (state.weights[todayStr()] ?? "")}
+              onChange={(e) => setWeightDraft(e.target.value)}
+              onBlur={(e) => commitWeight(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
               style={{ width: 92, padding: "9px 11px", borderRadius: 8, border: `1.5px solid ${HAIR}`, background: "#fff", color: INK, fontSize: 15, fontWeight: 700, outline: "none" }} />
             <span style={{ color: SOFT, fontSize: 11.5, fontStyle: "italic", fontFamily: "Georgia, serif" }}>Mornings, same conditions.</span>
           </div>
@@ -379,12 +411,27 @@ export default function Tracker() {
         </span>
       </button>
 
-      {/* the two dials */}
+      {/* rich protein — grouped with protein, opens its own list */}
+      <button onClick={() => setSheet("rich")}
+        style={{
+          width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between",
+          background: CARD, border: `1.5px solid ${ACC}`, borderRadius: 12,
+          padding: "13px 16px", marginBottom: 22, cursor: "pointer",
+        }}>
+        <span style={{ textAlign: "left" }}>
+          <span style={{ display: "block", color: ACC_DARK, fontWeight: 700, fontSize: 13.5 }}>Rich protein</span>
+          <span style={{ display: "block", color: SOFT, fontSize: 11.5, marginTop: 2 }}>
+            Salmon, steak, thighs, eggs — spends a fat pick
+          </span>
+        </span>
+        <span style={{ fontSize: 10, color: ACC, border: `1px solid ${ACC}`, borderRadius: 999, width: 16, height: 16, display: "inline-flex", alignItems: "center", justifyContent: "center", fontWeight: 700, flex: "none" }}>i</span>
+      </button>
       {[
         { key: "carb", name: "Carb scoops", unit: "scoops" },
         { key: "fat", name: "Fat picks", unit: "picks" },
       ].map(({ key, name, unit }) => {
         const val = state.tallies[key], target = targets[key];
+        const over = Math.max(0, val - target);
         return (
           <div key={key} style={{ marginBottom: 22 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
@@ -396,28 +443,53 @@ export default function Tracker() {
                 {val} / {target} <span style={{ fontWeight: 400, color: SOFT }}>{unit} · ~{val * CAL_PER[key]} cal</span>
               </span>
             </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-              {Array.from({ length: target }).map((_, i) => (
-                <button key={i} onClick={() => setVal(key, i < val ? i : i + 1)}
-                  aria-label={`${name} ${i + 1} of ${target}`}
-                  style={{
-                    width: 44, height: 44, borderRadius: "50%", padding: 0, cursor: "pointer",
-                    border: `2px solid ${i < val ? ACC : HAIR}`, background: i < val ? ACC : CARD,
-                    transition: "background 120ms, border-color 120ms",
-                  }} />
-              ))}
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+              {Array.from({ length: target + over }).map((_, i) => {
+                const isOver = i >= target;
+                const filled = i < val;
+                return (
+                  <button key={i} onClick={() => setVal(key, i < val ? i : i + 1)}
+                    aria-label={`${name} ${i + 1}${isOver ? " (over target)" : ` of ${target}`}`}
+                    style={{
+                      width: 44, height: 44, borderRadius: "50%", padding: 0, cursor: "pointer",
+                      border: `2px ${isOver ? "dashed" : "solid"} ${filled ? (isOver ? SOFT : ACC) : HAIR}`,
+                      background: filled ? (isOver ? SOFT : ACC) : CARD,
+                      transition: "background 120ms, border-color 120ms",
+                    }} />
+                );
+              })}
+              <button onClick={() => setVal(key, val + 1)}
+                aria-label={`Add an extra ${unit.slice(0, -1)} over target`}
+                style={{
+                  height: 44, minWidth: 44, borderRadius: 22, padding: "0 14px", cursor: "pointer",
+                  border: `2px dashed ${HAIR}`, background: "transparent", color: SOFT,
+                  fontWeight: 700, fontSize: 13,
+                }}>
+                +
+              </button>
             </div>
+            {over > 0 && (
+              <p style={{ color: SOFT, fontSize: 11, margin: "8px 0 0", fontStyle: "italic", fontFamily: "Georgia, serif" }}>
+                {over} over target — logged, not judged. It counts in your history.
+              </p>
+            )}
           </div>
         );
       })}
 
-      <button onClick={richPalm}
-        style={{ width: "100%", padding: "13px 0", marginBottom: 8, background: CARD, border: `1.5px solid ${ACC}`, borderRadius: 10, color: ACC_DARK, fontWeight: 700, fontSize: 14, cursor: "pointer" }}>
-        Rich protein &nbsp;·&nbsp; spends 1 fat pick
-      </button>
       <button onClick={() => setSheet("free")}
-        style={{ width: "100%", padding: "13px 0", marginBottom: 20, background: "transparent", border: `1.5px solid ${HAIR}`, borderRadius: 10, color: SOFT, fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
-        What's free? (protein · veg · whole fruit)
+        style={{
+          width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between",
+          background: CARD, border: `1px solid ${HAIR}`, borderRadius: 12,
+          padding: "13px 16px", marginBottom: 20, cursor: "pointer",
+        }}>
+        <span style={{ textAlign: "left" }}>
+          <span style={{ display: "block", fontWeight: 700, fontSize: 13, letterSpacing: 0.8, color: INK }}>FREE FOODS</span>
+          <span style={{ display: "block", color: SOFT, fontSize: 11.5, marginTop: 2 }}>
+            Protein · vegetables · whole fruit · seasonings
+          </span>
+        </span>
+        <span style={{ fontSize: 10, color: ACC, border: `1px solid ${ACC}`, borderRadius: 999, width: 16, height: 16, display: "inline-flex", alignItems: "center", justifyContent: "center", fontWeight: 700, flex: "none" }}>i</span>
       </button>
 
       {/* estimate */}
@@ -461,8 +533,11 @@ export default function Tracker() {
 
       {sheet && (
         <Sheet onClose={() => setSheet(null)}
-          title={sheet === "free" ? "What's Free" : sheet === "carb" ? "Carb Scoops" : "Fat Picks"}
-          sub={sheet === "free" ? "No counting. Eat these to appetite." : sheet === "carb" ? "~100 cal each" : "~110 cal each"}>
+          title={sheet === "free" ? "Free Foods" : sheet === "carb" ? "Carb Scoops" : sheet === "rich" ? "Rich Protein" : "Fat Picks"}
+          sub={sheet === "free" ? "No counting. Eat these to appetite."
+             : sheet === "carb" ? "Tap what you ate — ~100 cal each"
+             : sheet === "rich" ? "A palm of any of these spends one fat pick"
+             : "Tap what you ate — ~110 cal each"}>
           {Object.entries(sheet === "free" ? FREE_FOODS : FOODS[sheet]).map(([group, items]) => (
             <div key={group} style={{ marginBottom: 16 }}>
               <div style={{ color: ACC, fontWeight: 700, fontSize: 11.5, letterSpacing: 1, textTransform: "uppercase", marginBottom: 6 }}>{group}</div>
@@ -471,10 +546,10 @@ export default function Tracker() {
                   <div key={it} style={{ padding: "8px 0", borderBottom: `1px solid ${HAIR}`, fontSize: 13 }}>{it}</div>
                 ) : (
                   <button key={it}
-                    onClick={() => { group.startsWith("Rich") ? richPalm() : bump(sheet); }}
-                    style={{ display: "flex", justifyContent: "space-between", width: "100%", textAlign: "left", background: CARD, border: `1px solid ${HAIR}`, borderRadius: 8, padding: "10px 12px", marginBottom: 6, cursor: "pointer", color: INK, fontSize: 13 }}>
+                    onClick={() => (sheet === "rich" ? richPalm() : bump(sheet))}
+                    style={{ display: "flex", justifyContent: "space-between", width: "100%", textAlign: "left", background: CARD, border: `1px solid ${HAIR}`, borderRadius: 8, padding: "11px 12px", marginBottom: 6, cursor: "pointer", color: INK, fontSize: 13 }}>
                     <span>{it}</span>
-                    <span style={{ color: ACC, fontWeight: 700, fontSize: 11 }}>+1</span>
+                    <span style={{ color: ACC, fontWeight: 700, fontSize: 11 }}>{sheet === "rich" ? "+1 pick" : "+1"}</span>
                   </button>
                 )
               )}
@@ -483,6 +558,11 @@ export default function Tracker() {
           {sheet === "free" && (
             <p style={{ color: SOFT, fontSize: 12, fontStyle: "italic", fontFamily: "Georgia, serif", marginTop: 4 }}>
               The exception: dried fruit, juice and smoothies count as carb scoops — they slip past you in a way whole fruit never does.
+            </p>
+          )}
+          {sheet === "rich" && (
+            <p style={{ color: SOFT, fontSize: 12, fontStyle: "italic", fontFamily: "Georgia, serif", marginTop: 4 }}>
+              These carry their fat with them, so a palm marks your protein floor and spends one pick. Leaner proteins are free — they're in the Free Foods list.
             </p>
           )}
         </Sheet>
@@ -518,6 +598,34 @@ function WeightChart({ weights, range, setRange }) {
   const cutoff = range === "all" ? -Infinity : Date.now() - Number(range) * DAY;
   const pts = all.filter((p) => p.t >= cutoff);
   const avg = avgSeries.filter((p) => p.t >= cutoff);
+
+  // No weigh-ins inside the selected window — Math.min of an empty array is
+  // Infinity, which turns every coordinate into NaN.
+  if (pts.length === 0) {
+    return (
+      <div style={{ background: CARD, borderRadius: 12, padding: "18px 16px", marginBottom: 16 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+          <span style={{ fontWeight: 700, fontSize: 13, letterSpacing: 0.8, color: INK }}>WEIGHT</span>
+          <div style={{ display: "flex", gap: 4 }}>
+            {[["30", "30d"], ["90", "90d"], ["all", "All"]].map(([val, label]) => (
+              <button key={val} onClick={() => setRange(val)}
+                style={{
+                  border: `1px solid ${range === val ? ACC : HAIR}`,
+                  background: range === val ? ACC : "transparent",
+                  color: range === val ? "#fff" : SOFT,
+                  borderRadius: 999, padding: "3px 9px", fontSize: 11, fontWeight: 700, cursor: "pointer",
+                }}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <p style={{ color: SOFT, fontSize: 12.5, fontStyle: "italic", fontFamily: "Georgia, serif", margin: 0, textAlign: "center" }}>
+          No weigh-ins in this window. Try All.
+        </p>
+      </div>
+    );
+  }
 
   const W = 340, H = 150, PT = 14, PB = 22, PL = 34, PR = 8;
   const vals = [...pts.map((p) => p.v), ...avg.map((p) => p.v)];
