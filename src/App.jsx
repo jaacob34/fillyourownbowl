@@ -27,6 +27,8 @@ const CLASSES = [
 const PHASES = ["Aggressive Cut", "Slow Cut", "Maintenance", "Lean Bulk"];
 const FREE_MEALS = [1, 2, 3, 3];
 const CAL_PER = { carb: 100, fat: 110 };
+// Grams of the macro that equal one portion (4 cal/g carbs, 9 cal/g fat).
+const GRAMS_PER = { carb: 25, fat: 12 };
 
 const FOODS = {
   carb: {
@@ -115,6 +117,7 @@ export default function Tracker() {
   const [sheet, setSheet] = useState(null); // "carb" | "fat" | "free"
   const [range, setRange] = useState("all"); // 30 | 90 | all
   const [weightDraft, setWeightDraft] = useState(null); // raw text while typing
+  const [gramDraft, setGramDraft] = useState(""); // label grams in the sheet
   const timer = useRef(null);
 
   useEffect(() => {
@@ -210,6 +213,19 @@ export default function Tracker() {
       fatWasFull ? "Protein met · that's over your fat picks" : "Rich protein: +1 pick, protein met",
       () => { setState((s) => ({ ...s, tallies: before })); setToast(null); }
     );
+  };
+
+  // Packaged food: label grams ÷ grams-per-portion, rounded to whole circles.
+  const addFromGrams = (k, gramsText) => {
+    const g = parseFloat(gramsText);
+    if (!gramsText || isNaN(g) || g <= 0) return;
+    const n = Math.max(1, Math.round(g / GRAMS_PER[k]));
+    const before = { ...state.tallies };
+    setState((s) => markComplete({ ...s, tallies: { ...s.tallies, [k]: s.tallies[k] + n } }));
+    setSheet(null);
+    setGramDraft("");
+    const unit = k === "carb" ? (n === 1 ? "scoop" : "scoops") : n === 1 ? "pick" : "picks";
+    say(`${g}g → +${n} ${unit}`, () => { setState((s) => ({ ...s, tallies: before })); setToast(null); });
   };
 
   const toggleProtein = () =>
@@ -532,7 +548,7 @@ export default function Tracker() {
       )}
 
       {sheet && (
-        <Sheet onClose={() => setSheet(null)}
+        <Sheet onClose={() => { setSheet(null); setGramDraft(""); }}
           title={sheet === "free" ? "Free Foods" : sheet === "carb" ? "Carb Scoops" : sheet === "rich" ? "Rich Protein" : "Fat Picks"}
           sub={sheet === "free" ? "No counting. Eat these to appetite."
              : sheet === "carb" ? "Tap what you ate — ~100 cal each"
@@ -555,6 +571,41 @@ export default function Tracker() {
               )}
             </div>
           ))}
+          {(sheet === "carb" || sheet === "fat") && (
+            <div style={{ background: CARD, border: `1px solid ${HAIR}`, borderRadius: 10, padding: "14px 14px 12px", marginTop: 2 }}>
+              <div style={{ color: ACC, fontWeight: 700, fontSize: 11.5, letterSpacing: 1, textTransform: "uppercase", marginBottom: 4 }}>
+                Packaged food?
+              </div>
+              <p style={{ color: SOFT, fontSize: 11.5, margin: "0 0 10px", fontStyle: "italic", fontFamily: "Georgia, serif" }}>
+                Read the label. {GRAMS_PER[sheet]}g of {sheet === "carb" ? "carbs" : "fat"} = 1 {sheet === "carb" ? "scoop" : "pick"}.
+              </p>
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <input
+                  inputMode="decimal"
+                  placeholder={`g ${sheet === "carb" ? "carbs" : "fat"}`}
+                  value={gramDraft}
+                  onChange={(e) => setGramDraft(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") addFromGrams(sheet, gramDraft); }}
+                  style={{ width: 96, padding: "10px 11px", borderRadius: 8, border: `1.5px solid ${HAIR}`, background: "#fff", color: INK, fontSize: 15, fontWeight: 700, outline: "none" }}
+                />
+                <span style={{ color: SOFT, fontSize: 12, minWidth: 62 }}>
+                  {(() => {
+                    const g = parseFloat(gramDraft);
+                    if (!gramDraft || isNaN(g) || g <= 0) return "";
+                    const n = Math.max(1, Math.round(g / GRAMS_PER[sheet]));
+                    return `= ${n} ${sheet === "carb" ? (n === 1 ? "scoop" : "scoops") : n === 1 ? "pick" : "picks"}`;
+                  })()}
+                </span>
+                <button
+                  onClick={() => addFromGrams(sheet, gramDraft)}
+                  style={{ marginLeft: "auto", background: ACC, border: "none", borderRadius: 8, color: "#fff", fontWeight: 700, fontSize: 13, padding: "10px 16px", cursor: "pointer" }}
+                >
+                  Add
+                </button>
+              </div>
+            </div>
+          )}
+
           {sheet === "free" && (
             <p style={{ color: SOFT, fontSize: 12, fontStyle: "italic", fontFamily: "Georgia, serif", marginTop: 4 }}>
               The exception: dried fruit, juice and smoothies count as carb scoops — they slip past you in a way whole fruit never does.
