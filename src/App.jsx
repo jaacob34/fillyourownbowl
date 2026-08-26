@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { Analytics } from "@vercel/analytics/react";
 
 /* ============================================================
    FILL YOUR PLATE — the simple tracker
@@ -684,6 +685,7 @@ export default function Tracker() {
           onSkip={endTour}
         />
       )}
+      <Analytics />
     </Shell>
   );
 }
