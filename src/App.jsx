@@ -118,7 +118,55 @@ export default function Tracker() {
   const [range, setRange] = useState("all"); // 30 | 90 | all
   const [weightDraft, setWeightDraft] = useState(null); // raw text while typing
   const [gramDraft, setGramDraft] = useState(""); // label grams in the sheet
+  const [tourStep, setTourStep] = useState(null); // null = tour not running
   const timer = useRef(null);
+
+  // Refs for the elements the spotlight highlights
+  const refProtein = useRef(null);
+  const refRich = useRef(null);
+  const refCarb = useRef(null);
+  const refCarbLabel = useRef(null);
+  const refTrend = useRef(null);
+
+  const [tourRect, setTourRect] = useState(null);
+  const TOUR = [
+    { ref: refProtein, title: "Your protein floor",
+      body: "One tap at the end of the day. Did you hit your palms? Tick it. There's nothing to count up to — just don't go under." },
+    { ref: refRich, title: "Salmon, steak, thighs, eggs",
+      body: "These carry their fat with them. Tap the one you ate and it marks your protein floor and spends one fat pick, in one go." },
+    { ref: refCarb, title: "The only two things you count",
+      body: "Carb scoops and fat picks. Tap a circle when you eat one. Protein, vegetables and whole fruit aren't counted at all." },
+    { ref: refCarbLabel, title: "Not sure what counts?",
+      body: "Tap any category name to see the foods. Tap what you ate and it fills a circle for you — there's a grams box in there for packaged food too." },
+    { ref: refTrend, title: "Where the adjusting happens",
+      body: "Weigh in most mornings. After two weeks the app reads your trend and tells you plainly whether to change anything. Usually it's no." },
+  ];
+
+  // Measure the highlighted element whenever the step changes or the view moves.
+  useEffect(() => {
+    if (tourStep == null) { setTourRect(null); return; }
+    const el = TOUR[tourStep]?.ref.current;
+    if (!el) { setTourRect(null); return; }
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      setTourRect({ top: r.top, left: r.left, width: r.width, height: r.height });
+    };
+    const t = setTimeout(measure, 380); // let the smooth scroll settle
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [tourStep]);
+
+  const endTour = () => {
+    setTourStep(null);
+    setState((s) => ({ ...s, tourSeen: true }));
+  };
+  const startTour = () => { setScreen("track"); setTimeout(() => setTourStep(0), 420); };
 
   useEffect(() => {
     let loaded = null;
@@ -131,7 +179,7 @@ export default function Tracker() {
     const DEFAULTS = {
       settings: null, date: todayStr(), tallies: { ...EMPTY },
       freeUsed: 0, weekStart: mondayStr(), streak: 0, lastComplete: null,
-      history: {}, weights: {},
+      history: {}, weights: {}, tourSeen: false,
     };
     const s = { ...DEFAULTS, ...(loaded || {}), tallies: { ...EMPTY, ...(loaded?.tallies || {}) } };
     if (!s.history) s.history = {};
@@ -284,10 +332,16 @@ export default function Tracker() {
             {" "}{CLASSES[sel.classIdx].palms} palms of protein · {FREE_MEALS[sel.phaseIdx]} free meal{FREE_MEALS[sel.phaseIdx] > 1 ? "s" : ""} a week
           </p>
         )}
-        <button onClick={() => ready && setScreen("track")} disabled={!ready}
+        <button onClick={() => { if (!ready) return; setScreen("track"); if (!state.tourSeen) setTimeout(() => setTourStep(0), 420); }} disabled={!ready}
           style={{ width: "100%", padding: "14px 0", border: "none", borderRadius: 10, background: ready ? ACC : HAIR, color: ready ? "#fff" : SOFT, fontWeight: 700, fontSize: 15, cursor: "pointer" }}>
           Start tracking
         </button>
+        {state.tourSeen && (
+          <button onClick={startTour}
+            style={{ width: "100%", padding: "12px 0", marginTop: 10, background: "transparent", border: `1.5px solid ${HAIR}`, borderRadius: 10, color: SOFT, fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
+            Show me around again
+          </button>
+        )}
         <Footer>Two numbers. That's the whole diet.</Footer>
       </Shell>
     );
@@ -395,7 +449,7 @@ export default function Tracker() {
           <Sub>{cl.label} · {PHASES[settings.phaseIdx]}</Sub>
         </div>
         <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-          <button onClick={() => setScreen("history")} style={navBtn}>Trend</button>
+          <button ref={refTrend} onClick={() => setScreen("history")} style={navBtn}>Trend</button>
           <button onClick={() => setScreen("settings")} style={navBtn}>Edit</button>
         </div>
       </div>
@@ -407,7 +461,7 @@ export default function Tracker() {
       </div>
 
       {/* protein floor */}
-      <button onClick={toggleProtein}
+      <button ref={refProtein} onClick={toggleProtein}
         style={{
           width: "100%", display: "flex", alignItems: "center", gap: 12, textAlign: "left",
           background: CARD, border: `1.5px solid ${state.tallies.proteinMet ? ACC : HAIR}`,
@@ -428,7 +482,7 @@ export default function Tracker() {
       </button>
 
       {/* rich protein — grouped with protein, opens its own list */}
-      <button onClick={() => setSheet("rich")}
+      <button ref={refRich} onClick={() => setSheet("rich")}
         style={{
           width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between",
           background: CARD, border: `1.5px solid ${ACC}`, borderRadius: 12,
@@ -449,9 +503,9 @@ export default function Tracker() {
         const val = state.tallies[key], target = targets[key];
         const over = Math.max(0, val - target);
         return (
-          <div key={key} style={{ marginBottom: 22 }}>
+          <div key={key} ref={key === "carb" ? refCarb : null} style={{ marginBottom: 22 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
-              <button onClick={() => setSheet(key)} style={{ display: "flex", alignItems: "center", gap: 6, background: "transparent", border: "none", padding: 0, cursor: "pointer", color: INK }}>
+              <button ref={key === "carb" ? refCarbLabel : null} onClick={() => setSheet(key)} style={{ display: "flex", alignItems: "center", gap: 6, background: "transparent", border: "none", padding: 0, cursor: "pointer", color: INK }}>
                 <span style={{ fontWeight: 700, fontSize: 13, letterSpacing: 0.8 }}>{name.toUpperCase()}</span>
                 <span style={{ fontSize: 10, color: ACC, border: `1px solid ${ACC}`, borderRadius: 999, width: 15, height: 15, display: "inline-flex", alignItems: "center", justifyContent: "center", fontWeight: 700 }}>i</span>
               </button>
@@ -618,7 +672,95 @@ export default function Tracker() {
           )}
         </Sheet>
       )}
+      {tourStep != null && (
+        <Spotlight
+          rect={tourRect}
+          step={tourStep}
+          total={TOUR.length}
+          title={TOUR[tourStep].title}
+          body={TOUR[tourStep].body}
+          onNext={() => (tourStep + 1 < TOUR.length ? setTourStep(tourStep + 1) : endTour())}
+          onBack={() => tourStep > 0 && setTourStep(tourStep - 1)}
+          onSkip={endTour}
+        />
+      )}
     </Shell>
+  );
+}
+
+/* ---------- Spotlight tour overlay ---------- */
+function Spotlight({ rect, step, total, title, body, onNext, onBack, onSkip }) {
+  const PAD = 8;
+  const dim = "rgba(46,51,47,0.62)";
+  const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+  const vw = typeof window !== "undefined" ? window.innerWidth : 400;
+
+  // Four panels around the cutout — simpler and steadier than an SVG mask.
+  const box = rect
+    ? { top: rect.top - PAD, left: rect.left - PAD, width: rect.width + PAD * 2, height: rect.height + PAD * 2 }
+    : null;
+
+  // Put the card on whichever side has more room.
+  const below = box ? box.top + box.height : vh / 2;
+  const roomBelow = vh - below;
+  const cardBelow = !box || roomBelow > 210;
+
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 100 }}>
+      {box ? (
+        <>
+          <div style={{ position: "fixed", top: 0, left: 0, right: 0, height: Math.max(0, box.top), background: dim }} />
+          <div style={{ position: "fixed", top: box.top + box.height, left: 0, right: 0, bottom: 0, background: dim }} />
+          <div style={{ position: "fixed", top: box.top, left: 0, width: Math.max(0, box.left), height: box.height, background: dim }} />
+          <div style={{ position: "fixed", top: box.top, left: box.left + box.width, right: 0, height: box.height, background: dim }} />
+          <div style={{
+            position: "fixed", top: box.top, left: box.left, width: box.width, height: box.height,
+            border: `2px solid ${ACC}`, borderRadius: 14, boxShadow: "0 0 0 3px rgba(95,117,102,0.25)",
+            pointerEvents: "none",
+          }} />
+        </>
+      ) : (
+        <div style={{ position: "fixed", inset: 0, background: dim }} />
+      )}
+
+      <div style={{
+        position: "fixed", left: 16, right: 16,
+        ...(cardBelow
+          ? { top: Math.min(vh - 200, (box ? box.top + box.height : vh / 2) + 14) }
+          : { bottom: Math.min(vh - 200, vh - (box ? box.top : vh / 2) + 14) }),
+        maxWidth: 420, margin: "0 auto",
+        background: BG, borderRadius: 14, padding: "18px 18px 14px",
+        boxShadow: "0 10px 30px rgba(0,0,0,0.22)",
+      }}>
+        <div style={{ color: ACC, fontWeight: 700, fontSize: 10.5, letterSpacing: 1.6, textTransform: "uppercase", marginBottom: 6 }}>
+          Step {step + 1} of {total}
+        </div>
+        <h3 style={{ fontFamily: "Georgia, serif", fontSize: 19, margin: "0 0 6px", color: INK }}>{title}</h3>
+        <p style={{ fontSize: 13, lineHeight: 1.5, color: INK, margin: "0 0 14px" }}>{body}</p>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <button onClick={onSkip}
+            style={{ background: "transparent", border: "none", color: SOFT, fontSize: 12.5, fontWeight: 700, cursor: "pointer", padding: "8px 2px" }}>
+            Skip
+          </button>
+          <div style={{ display: "flex", gap: 5, marginLeft: "auto", marginRight: 4 }}>
+            {Array.from({ length: total }).map((_, i) => (
+              <span key={i} style={{ width: 6, height: 6, borderRadius: "50%", background: i === step ? ACC : HAIR }} />
+            ))}
+          </div>
+          {step > 0 && (
+            <button onClick={onBack}
+              style={{ background: "transparent", border: `1.5px solid ${HAIR}`, borderRadius: 8, color: SOFT, fontSize: 12.5, fontWeight: 700, cursor: "pointer", padding: "9px 14px" }}>
+              Back
+            </button>
+          )}
+          <button onClick={onNext}
+            style={{ background: ACC, border: "none", borderRadius: 8, color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer", padding: "10px 18px" }}>
+            {step + 1 === total ? "Done" : "Next"}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
